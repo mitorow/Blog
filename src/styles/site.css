@@ -699,13 +699,6 @@ a.card:hover {
   background: rgba(255, 255, 255, 0.9);
   color: var(--fg);
 }
-/* <button> に付けたときも <a> と同じ見た目にする */
-button.button {
-  border: none;
-  font-family: inherit;
-  line-height: inherit;
-  cursor: pointer;
-}
 
 /* ==========================================================
    TAG
@@ -923,70 +916,171 @@ button.button {
 
 /* ==========================================================
    TOOL (紹介ページに埋め込むツール: src/components/tools/)
+   注意書き → (タブ) → 1.選択 / 2.変換 / 3.保存 のカードを並べる
    ========================================================== */
 .tool {
+  display: grid;
+  gap: var(--gap);
   margin: 1.4rem 0;
-  padding: clamp(12px, 3vw, 20px);
+  padding: clamp(12px, 3vw, 22px);
   border-radius: var(--radius);
-  background: #f3f1fb;
+  background: linear-gradient(135deg, #f1ecff 0%, #dccffb 100%);
+  transition: box-shadow 0.15s ease;
+}
+/* ファイルをドラッグしているあいだ */
+.tool.is-over { box-shadow: inset 0 0 0 3px var(--brand); }
+.tool [hidden] { display: none !important; }
+
+/* 注意書き */
+.tool__notes {
+  padding: 12px 16px 12px 34px;
+  border-radius: var(--radius);
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  list-style: disc;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.7;
 }
 
-/* ファイルを落とす場所(クリックでファイル選択も開く) */
-.tool__drop {
-  display: grid;
-  place-content: center;
-  gap: 2px;
-  min-height: 150px;
-  padding: 20px;
-  border: 3px dashed #cdc4f0;
-  border-radius: 14px;
+/* 機能を切り替えるタブ */
+.tool__tabs {
+  display: flex;
+  border-radius: var(--radius);
   background: var(--white);
-  text-align: center;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.tool__tabs [role="tab"] {
+  flex: 1;
+  padding: 12px 8px 9px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: none;
+  font: inherit;
+  font-weight: 800;
+  color: var(--muted);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
-.tool__drop:hover,
-.tool__drop.is-over {
-  border-color: var(--brand);
-  background: #faf8ff;
+.tool__tabs [role="tab"]:hover { background: #faf8ff; }
+.tool__tabs [aria-selected="true"] {
+  border-bottom-color: var(--brand);
+  color: var(--brand);
 }
-.tool__drop:focus-within {
-  outline: 3px solid var(--brand);
-  outline-offset: 3px;
+
+/* 1・2 は横に並べ、3(結果)はその下に広く取る。スマホでは縦に積む */
+.tool__steps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--gap);
 }
-.tool__drop b { font-size: 1.05rem; font-weight: 800; }
-.tool__drop small {
+.tool__step--result { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .tool__steps { grid-template-columns: 1fr; }
+}
+
+.tool__step {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px;
+  border-radius: var(--radius);
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  text-align: center;
+}
+.tool__step-title { margin: 0; font-size: 1.2rem; font-weight: 800; }
+
+.tool__hint {
+  margin: 0;
   font-size: 0.8rem;
   font-weight: 700;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
+.tool__hint.is-error { color: var(--pal-7); }
 
-.tool__options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  margin-top: 12px;
-  font-size: 0.82rem;
-  font-weight: 700;
+/* ボタン。押せない間は灰色にする */
+.tool__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 26px;
+  border: none;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 800;
+  line-height: 1.4;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
-.tool__options select {
-  margin-left: 6px;
-  padding: 3px 8px;
+.tool__btn:hover {
+  background: var(--brand-dark);
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+.tool__btn:disabled {
+  background: #e6e3ee;
+  color: #a7a3b5;
+  box-shadow: none;
+  transform: none;
+  cursor: default;
+}
+.tool__btn--wide { justify-self: stretch; }
+.tool__btn--ghost { background: #f1eefb; color: var(--brand); }
+.tool__btn--ghost:hover { background: #e6e0fa; color: var(--brand); }
+
+/* 設定(解像度・用紙) */
+.tool__field {
+  display: grid;
+  gap: 4px;
+  justify-self: stretch;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--muted);
+  text-align: left;
+}
+.tool__field select {
+  width: 100%;
+  padding: 9px 12px;
   border: 2px solid #ddd8ef;
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--white);
   font: inherit;
+  font-size: 0.92rem;
   color: var(--fg);
 }
+.tool__field select:focus-visible {
+  outline: none;
+  border-color: var(--brand);
+}
 
-.tool__note {
-  margin: 12px 0 0;
-  font-size: 0.75rem;
+/* 結果が出るまでの仮の枠 */
+.tool__placeholder {
+  display: grid;
+  place-items: center;
+  justify-self: stretch;
+  min-height: 160px;
+  margin: 0;
+  padding: 16px;
+  border: 2px dashed #cdc4f0;
+  border-radius: 12px;
+  background: #f6f4fc;
+  font-size: 0.9rem;
   font-weight: 700;
   color: var(--muted);
 }
 
 .tool__progress {
+  justify-self: stretch;
   height: 6px;
   border-radius: 999px;
   background: #e6e1f6;
@@ -1000,78 +1094,99 @@ button.button {
   transition: width 0.2s ease;
 }
 
-/* --- 1ファイルずつの行 (MOV → MP4) --- */
-.tool__list { display: grid; gap: 8px; }
-.tool__list:not(:empty) { margin-top: 12px; }
-
-.tool__row {
+/* --- MOV → MP4: 2 の一覧 --- */
+.tool__files {
+  display: grid;
+  gap: 8px;
+  justify-self: stretch;
+  text-align: left;
+}
+.tool__files:empty { display: none; }
+.tool__file {
   display: grid;
   grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 6px 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--white);
-  box-shadow: var(--shadow-sm);
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f6f4fc;
 }
-.tool__row-name { font-weight: 800; overflow-wrap: anywhere; }
-.tool__row-status {
-  font-size: 0.8rem;
+.tool__file-name { font-size: 0.9rem; font-weight: 800; overflow-wrap: anywhere; }
+.tool__file-status {
+  font-size: 0.78rem;
   font-weight: 800;
   color: var(--muted);
   white-space: nowrap;
 }
-.tool__row .tool__progress,
-.tool__row-info { grid-column: 1 / -1; }
-.tool__row-info {
+.tool__file .tool__progress,
+.tool__file-info { grid-column: 1 / -1; }
+.tool__file:not(.is-working) .tool__progress { display: none; }
+.tool__file-info {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: var(--muted);
 }
-.tool__row-info:empty { display: none; }
-.tool__save { justify-self: start; }
-.tool__save[hidden] { display: none; }
+.tool__file-info:empty { display: none; }
+.tool__file.is-done .tool__file-status { color: var(--pal-4); }
+.tool__file.is-error .tool__file-status,
+.tool__file.is-error .tool__file-info { color: var(--pal-7); }
 
-.tool__row.is-done .tool__row-status { color: var(--pal-4); }
-.tool__row.is-done .tool__progress { display: none; }
-.tool__row.is-error .tool__row-status,
-.tool__row.is-error .tool__row-info { color: var(--pal-7); }
-.tool__row.is-error .tool__progress { display: none; }
-
-/* --- 変換結果 (PDF ⇔ PNG) --- */
-.tool__result:not(:empty) {
+/* --- MOV → MP4: 3 の変換結果 --- */
+/* 1本なら横いっぱい、複数なら並べる */
+.tool__outputs {
   display: grid;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--white);
-  box-shadow: var(--shadow-sm);
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  justify-self: stretch;
 }
-.tool__status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+.tool__outputs:empty { display: none; }
+/* 並べたときは動画の欄だけが伸び、名前とボタンは下端で揃う */
+.tool__output {
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f6f4fc;
+}
+.tool__output video {
+  align-self: center;
+  width: 100%;
+  max-height: 360px;
+  border-radius: 8px;
+  background: #000;
+}
+.tool__output .tool__placeholder { min-height: 100px; }
+.tool__output-name {
   margin: 0;
   font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--muted);
+  font-weight: 800;
+  overflow-wrap: anywhere;
 }
-.tool__status b {
-  font-size: 1rem;
-  color: var(--fg);
+.tool__output-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* --- PDF ⇔ PNG: 3 の結果 --- */
+.tool__result {
+  display: grid;
+  gap: 12px;
+  justify-self: stretch;
+}
+.tool__result:empty { display: none; }
+.tool__status {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 800;
   overflow-wrap: anywhere;
 }
 .tool__status.is-error { color: var(--pal-7); }
 
-.tool__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-}
+.tool__actions { display: grid; gap: 6px; }
 .tool__actions:empty { display: none; }
 .tool__actions small {
   font-size: 0.75rem;
@@ -1095,7 +1210,6 @@ button.button {
   font-weight: 800;
   line-height: 1.4;
   color: var(--muted);
-  text-align: center;
   overflow-wrap: anywhere;
 }
 .tool__page img {
