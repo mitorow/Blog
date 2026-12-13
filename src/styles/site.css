@@ -699,6 +699,13 @@ a.card:hover {
   background: rgba(255, 255, 255, 0.9);
   color: var(--fg);
 }
+/* <button> に付けたときも <a> と同じ見た目にする */
+button.button {
+  border: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
 
 /* ==========================================================
    TAG
@@ -912,6 +919,196 @@ a.card:hover {
   margin-top: 1.8rem;
   padding-top: 1.2rem;
   border-top: 2px dashed #e8e5f2;
+}
+
+/* ==========================================================
+   TOOL (紹介ページに埋め込むツール: src/components/tools/)
+   ========================================================== */
+.tool {
+  margin: 1.4rem 0;
+  padding: clamp(12px, 3vw, 20px);
+  border-radius: var(--radius);
+  background: #f3f1fb;
+}
+
+/* ファイルを落とす場所(クリックでファイル選択も開く) */
+.tool__drop {
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  min-height: 150px;
+  padding: 20px;
+  border: 3px dashed #cdc4f0;
+  border-radius: 14px;
+  background: var(--white);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.tool__drop:hover,
+.tool__drop.is-over {
+  border-color: var(--brand);
+  background: #faf8ff;
+}
+.tool__drop:focus-within {
+  outline: 3px solid var(--brand);
+  outline-offset: 3px;
+}
+.tool__drop b { font-size: 1.05rem; font-weight: 800; }
+.tool__drop small {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tool__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.tool__options select {
+  margin-left: 6px;
+  padding: 3px 8px;
+  border: 2px solid #ddd8ef;
+  border-radius: 8px;
+  background: var(--white);
+  font: inherit;
+  color: var(--fg);
+}
+
+.tool__note {
+  margin: 12px 0 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tool__progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #e6e1f6;
+  overflow: hidden;
+}
+.tool__progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--brand);
+  transition: width 0.2s ease;
+}
+
+/* --- 1ファイルずつの行 (MOV → MP4) --- */
+.tool__list { display: grid; gap: 8px; }
+.tool__list:not(:empty) { margin-top: 12px; }
+
+.tool__row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+.tool__row-name { font-weight: 800; overflow-wrap: anywhere; }
+.tool__row-status {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tool__row .tool__progress,
+.tool__row-info { grid-column: 1 / -1; }
+.tool__row-info {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.tool__row-info:empty { display: none; }
+.tool__save { justify-self: start; }
+.tool__save[hidden] { display: none; }
+
+.tool__row.is-done .tool__row-status { color: var(--pal-4); }
+.tool__row.is-done .tool__progress { display: none; }
+.tool__row.is-error .tool__row-status,
+.tool__row.is-error .tool__row-info { color: var(--pal-7); }
+.tool__row.is-error .tool__progress { display: none; }
+
+/* --- 変換結果 (PDF ⇔ PNG) --- */
+.tool__result:not(:empty) {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+.tool__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.tool__status b {
+  font-size: 1rem;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.tool__status.is-error { color: var(--pal-7); }
+
+.tool__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.tool__actions:empty { display: none; }
+.tool__actions small {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tool__pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.tool__pages:empty { display: none; }
+.tool__page {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #f6f4fc;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.tool__page img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
+  border-radius: 6px;
+}
+a.tool__page { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+a.tool__page:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  color: var(--brand);
 }
 
 /* ==========================================================

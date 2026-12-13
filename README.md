@@ -67,6 +67,25 @@ images:                              # 省略可
 使い方をここに書きます。
 ```
 
+### 紹介ページにツールを埋め込む(Service)
+
+`src/content/works/` の作品に `tool:` を書くと、紹介ページのタイトルのすぐ下にツール本体が入り、そのまま使えます。
+
+```markdown
+---
+title: MOV→MP4変換ツール
+tags: [動画]
+tool: mov-to-mp4
+---
+```
+
+| `tool:` の値 | ツール |
+| --- | --- |
+| `mov-to-mp4` | MOV → MP4 変換(`src/components/tools/MovToMp4.astro`) |
+| `pdf-png` | PDF ⇔ PNG 変換(`src/components/tools/PdfPng.astro`) |
+
+ツールを増やすときは `src/components/tools/` にコンポーネントを作り、`src/pages/works/[...slug].astro` の `TOOLS` に名前を登録します。
+
 ### 画像
 
 `public/assets/img/` に置くと `/assets/img/ファイル名` で参照できます。

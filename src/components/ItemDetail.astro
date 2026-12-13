@@ -51,6 +51,9 @@ const { title, tags, thumbnail, links, images, backHref, backLabel } = Astro.pro
     )
   }
 
+  {/* 紹介ページでそのまま使えるツール(works の frontmatter に tool を書いたときだけ入る) */}
+  <slot name="tool" />
+
   <div class="article__body">
     <slot />
   </div>

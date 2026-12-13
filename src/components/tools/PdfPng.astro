@@ -1,0 +1,432 @@
+---
+/**
+ * PDF ⇔ PNG 変換ツール。
+ *   PDF を入れる → ページごとに PNG にする(pdf.js で描画)
+ *   PNG を入れる → 1つの PDF にまとめる(pdf-lib で画像をそのまま埋め込むので劣化しない)
+ * 処理はすべてブラウザの中で行い、ファイルはどこにも送信しない。
+ */
+---
+
+<div class="tool" id="pdf-tool">
+  <label class="tool__drop">
+    <input
+      class="visually-hidden"
+      type="file"
+      accept=".pdf,.png,application/pdf,image/png"
+      multiple
+    />
+    <b>PDF か PNG をここにドロップ</b>
+    <small>PDF → ページごとのPNG / PNG(複数可) → 1つのPDF</small>
+  </label>
+
+  <div class="tool__options">
+    <label>
+      PNGにするときの解像度
+      <select id="pdf-dpi">
+        <option value="72">72 dpi(小さめ)</option>
+        <option value="150">150 dpi</option>
+        <option value="300" selected>300 dpi(印刷向き)</option>
+        <option value="600">600 dpi(とても大きい)</option>
+      </select>
+    </label>
+    <label>
+      PDFにするときの用紙
+      <select id="pdf-paper">
+        <option value="fit" selected>画像の大きさに合わせる</option>
+        <option value="a4">A4に収める</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="tool__result" aria-live="polite"></div>
+
+  <p class="tool__note">ファイルはこの端末の中だけで処理され、どこにも送信されません。</p>
+</div>
+
+<script>
+  import { zipSync } from 'fflate';
+  import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+
+  const tool = document.getElementById('pdf-tool')!;
+  const drop = tool.querySelector<HTMLLabelElement>('.tool__drop')!;
+  const picker = drop.querySelector<HTMLInputElement>('input')!;
+  const dpiSelect = document.getElementById('pdf-dpi') as HTMLSelectElement;
+  const paperSelect = document.getElementById('pdf-paper') as HTMLSelectElement;
+  const result = tool.querySelector<HTMLElement>('.tool__result')!;
+
+  /* ---------- 小物 ---------- */
+
+  function h<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  const formatSize = (bytes: number) =>
+    bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
+
+  const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
+  const isPdf = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isPng = (file: File) => file.type === 'image/png' || /\.png$/i.test(file.name);
+
+  function download(blob: Blob, name: string) {
+    const a = h('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  }
+
+  /** 一覧に出す小さな見本(大きい画像をそのまま並べるとメモリを食うので縮める) */
+  function thumbnail(source: CanvasImageSource, width: number, height: number) {
+    const scale = Math.min(1, 240 / width);
+    const canvas = h('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.8);
+  }
+
+  /* ---------- PNG の解像度(pHYs チャンク)の読み書き ----------
+     PNG には「何 dpi の画像か」を書いておく場所がある。
+     PDF → PNG では書き込み、PNG → PDF では読んで、ページの実寸を元に戻せるようにする。 */
+
+  const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+
+  function crc32(bytes: Uint8Array) {
+    let c = 0xffffffff;
+    for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /** 画像データ(IDAT)より前にあるチャンクを探して、その位置を返す */
+  function findChunk(png: Uint8Array, type: string) {
+    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    for (let pos = 8; pos + 8 <= png.length; pos += view.getUint32(pos) + 12) {
+      const name = String.fromCharCode(...png.subarray(pos + 4, pos + 8));
+      if (name === type) return pos;
+      if (name === 'IDAT') break;
+    }
+    return -1;
+  }
+
+  function readDpi(png: Uint8Array) {
+    const pos = findChunk(png, 'pHYs');
+    if (pos < 0 || png[pos + 16] !== 1) return null; // 単位がメートルでなければ使えない
+    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    const x = view.getUint32(pos + 8) * 0.0254;
+    const y = view.getUint32(pos + 12) * 0.0254;
+    return x > 0 && y > 0 ? { x, y } : null;
+  }
+
+  async function withDpi(blob: Blob, dpi: number) {
+    const png = new Uint8Array(await blob.arrayBuffer());
+    if (findChunk(png, 'pHYs') >= 0) return blob;
+
+    const ppm = Math.round(dpi / 0.0254);
+    const chunk = new Uint8Array(21);
+    const view = new DataView(chunk.buffer);
+    view.setUint32(0, 9);
+    chunk.set([0x70, 0x48, 0x59, 0x73], 4); // "pHYs"
+    view.setUint32(8, ppm);
+    view.setUint32(12, ppm);
+    chunk[16] = 1; // 単位: メートル
+    view.setUint32(17, crc32(chunk.subarray(4, 17)));
+
+    // 先頭の署名(8バイト)と IHDR(25バイト)の直後に差し込む
+    return new Blob([png.subarray(0, 33), chunk, png.subarray(33)], { type: 'image/png' });
+  }
+
+  /* ---------- 結果の表示 ---------- */
+
+  // 設定を変えると作り直す。古い処理が後から結果を書き込まないよう、実行ごとに番号を振る
+  let runId = 0;
+  let pdfFile: File | null = null;
+  let pngFiles: File[] = [];
+
+  // 保存用リンクの URL。作り直すときにまとめて手放す
+  let objectUrls: string[] = [];
+  function objectUrl(blob: Blob) {
+    const url = URL.createObjectURL(blob);
+    objectUrls.push(url);
+    return url;
+  }
+
+  function clearResult() {
+    runId++;
+    objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    objectUrls = [];
+    result.replaceChildren();
+  }
+
+  function startResult(title: string) {
+    clearResult();
+    const id = runId;
+
+    const head = h('div', 'tool__status');
+    const status = h('span');
+    head.append(h('b', '', title), status);
+    const progress = h('div', 'tool__progress');
+    const bar = h('span');
+    progress.append(bar);
+    const actions = h('div', 'tool__actions');
+    const pages = h('div', 'tool__pages');
+    result.append(head, progress, actions, pages);
+
+    return {
+      isStale: () => id !== runId,
+      status: (text: string) => (status.textContent = text),
+      progress: (ratio: number) => (bar.style.width = `${Math.round(ratio * 100)}%`),
+      actions,
+      pages,
+      fail: (message: string) => {
+        status.textContent = message;
+        head.classList.add('is-error');
+      },
+    };
+  }
+
+  function showMessage(message: string) {
+    clearResult();
+    pdfFile = null;
+    pngFiles = [];
+    result.append(h('p', 'tool__status is-error', message));
+  }
+
+  /* ---------- PDF → PNG ---------- */
+
+  async function pdfToPng(file: File) {
+    const dpi = Number(dpiSelect.value);
+    const view = startResult(file.name);
+    view.status('読み込み中…');
+
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+    // 日本語フォントの対応表などは、使うときだけ CDN から読む
+    const assets = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/`;
+
+    const loading = pdfjs.getDocument({
+      data: new Uint8Array(await file.arrayBuffer()),
+      cMapUrl: `${assets}cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${assets}standard_fonts/`,
+      wasmUrl: `${assets}wasm/`,
+      iccUrl: `${assets}iccs/`,
+    });
+    let doc;
+    try {
+      doc = await loading.promise;
+    } catch (error) {
+      console.error(error);
+      loading.destroy();
+      view.fail(
+        error instanceof pdfjs.PasswordException
+          ? 'パスワード付きのPDFは変換できません。'
+          : 'PDFとして読み込めませんでした。',
+      );
+      return;
+    }
+
+    const total = doc.numPages;
+    const digits = String(total).length;
+    const images: { name: string; blob: Blob }[] = [];
+
+    try {
+      for (let i = 1; i <= total; i++) {
+        if (view.isStale()) return;
+        view.status(`${total}ページ中 ${i}ページ目を変換中…`);
+        view.progress((i - 1) / total);
+
+        const page = await doc.getPage(i);
+        const viewport = page.getViewport({ scale: dpi / 72 });
+        const canvas = h('canvas');
+        // 四捨五入にしておくと、PNG → PDF で戻したときに元のページサイズとぴったり揃う
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        await page.render({ canvas, viewport }).promise;
+
+        const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (!png) throw new Error('canvas too large');
+        const blob = await withDpi(png, dpi);
+        const name =
+          total === 1 ? `${baseName(file.name)}.png` : `${baseName(file.name)}_${String(i).padStart(digits, '0')}.png`;
+        images.push({ name, blob });
+
+        const card = h('a', 'tool__page');
+        card.href = objectUrl(blob);
+        card.download = name;
+        card.title = `${name} を保存`;
+        const img = h('img');
+        img.src = thumbnail(canvas, canvas.width, canvas.height);
+        img.alt = `${i}ページ目`;
+        card.append(img, h('span', '', `${i}ページ目`));
+        view.pages.append(card);
+
+        // 大きな canvas はすぐ手放す
+        canvas.width = canvas.height = 0;
+        page.cleanup();
+      }
+    } catch (error) {
+      console.error(error);
+      view.fail('変換に失敗しました。解像度を下げると変換できることがあります。');
+      return;
+    } finally {
+      loading.destroy();
+    }
+    if (view.isStale()) return;
+
+    view.progress(1);
+    const size = formatSize(images.reduce((sum, image) => sum + image.blob.size, 0));
+    view.status(`完了(${total}ページ・${dpi} dpi・合計 ${size})`);
+
+    if (total === 1) {
+      const save = h('a', 'button', 'PNGを保存');
+      save.href = (view.pages.firstElementChild as HTMLAnchorElement).href;
+      save.download = images[0].name;
+      view.actions.append(save);
+    } else {
+      const zip = h('button', 'button', 'まとめて保存(ZIP)');
+      zip.type = 'button';
+      zip.addEventListener('click', async () => {
+        const entries = await Promise.all(
+          images.map(async ({ name, blob }) => [name, new Uint8Array(await blob.arrayBuffer())] as const),
+        );
+        // PNG はすでに圧縮済みなので、ZIP では圧縮しない(level: 0)
+        const data = zipSync(Object.fromEntries(entries), { level: 0 });
+        download(new Blob([data], { type: 'application/zip' }), `${baseName(file.name)}.zip`);
+      });
+      view.actions.append(zip, h('small', '', '1ページだけ欲しいときは、下の画像を押すと保存できます。'));
+    }
+  }
+
+  /* ---------- PNG → PDF ---------- */
+
+  // A4 の大きさ(pt)
+  const A4 = { short: 595.28, long: 841.89 };
+
+  async function pngToPdf(files: File[]) {
+    const paper = paperSelect.value;
+    const view = startResult(files.length === 1 ? files[0].name : `PNG ${files.length}枚`);
+    view.status('読み込み中…');
+
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+
+    for (const [i, file] of files.entries()) {
+      if (view.isStale()) return;
+      view.status(`${files.length}枚中 ${i + 1}枚目を追加中…`);
+      view.progress(i / files.length);
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let image;
+      try {
+        image = await doc.embedPng(bytes);
+      } catch (error) {
+        console.error(error);
+        view.fail(`${file.name} はPNGとして読み込めませんでした。`);
+        return;
+      }
+
+      // 画像の実寸(pt)。dpi が書かれていなければ画面と同じ 96dpi とみなす
+      const dpi = readDpi(bytes) ?? { x: 96, y: 96 };
+      const width = (image.width * 72) / dpi.x;
+      const height = (image.height * 72) / dpi.y;
+
+      if (paper === 'a4') {
+        // 横長の画像は A4 横向きにする
+        const [pageW, pageH] = width > height ? [A4.long, A4.short] : [A4.short, A4.long];
+        const scale = Math.min(pageW / width, pageH / height);
+        doc.addPage([pageW, pageH]).drawImage(image, {
+          x: (pageW - width * scale) / 2,
+          y: (pageH - height * scale) / 2,
+          width: width * scale,
+          height: height * scale,
+        });
+      } else {
+        doc.addPage([width, height]).drawImage(image, { x: 0, y: 0, width, height });
+      }
+
+      const bitmap = await createImageBitmap(file);
+      const card = h('div', 'tool__page');
+      const img = h('img');
+      img.src = thumbnail(bitmap, bitmap.width, bitmap.height);
+      img.alt = file.name;
+      bitmap.close();
+      card.append(img, h('span', '', `${i + 1}. ${file.name}`));
+      view.pages.append(card);
+    }
+
+    const data = await doc.save();
+    if (view.isStale()) return;
+
+    const blob = new Blob([data], { type: 'application/pdf' });
+    view.progress(1);
+    view.status(`完了(${files.length}ページ・${formatSize(blob.size)})`);
+
+    const save = h('a', 'button', 'PDFを保存');
+    save.href = objectUrl(blob);
+    save.download = `${baseName(files[0].name)}.pdf`;
+    view.actions.append(save);
+    if (files.length > 1) {
+      view.actions.append(h('small', '', 'ページはファイル名の順に並べています。'));
+    }
+  }
+
+  /* ---------- 入口 ---------- */
+
+  function run() {
+    const task = pdfFile ? pdfToPng(pdfFile) : pngFiles.length > 0 ? pngToPdf(pngFiles) : null;
+    // ライブラリの読み込み失敗など、想定外のエラーで止まったままにしない
+    task?.catch((error) => {
+      console.error(error);
+      showMessage('変換に失敗しました。ページを再読み込みしてもう一度お試しください。');
+    });
+  }
+
+  function addFiles(list: FileList | null) {
+    const files = [...(list ?? [])];
+    const pdfs = files.filter(isPdf);
+    const pngs = files.filter(isPng);
+    if (files.length === 0) return;
+
+    if (pdfs.length + pngs.length < files.length) {
+      showMessage('PDF か PNG のファイルを選んでください。');
+    } else if (pdfs.length > 0 && pngs.length > 0) {
+      showMessage('PDF と PNG は別々に入れてください。');
+    } else if (pdfs.length > 1) {
+      showMessage('PDF は1つずつ入れてください。');
+    } else {
+      pdfFile = pdfs[0] ?? null;
+      // 名前順(数字は数として比べるので page2 → page10 の順になる)
+      pngFiles = pngs.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+      run();
+    }
+  }
+
+  dpiSelect.addEventListener('change', () => pdfFile && run());
+  paperSelect.addEventListener('change', () => pngFiles.length > 0 && run());
+
+  picker.addEventListener('change', () => {
+    addFiles(picker.files);
+    picker.value = '';
+  });
+
+  drop.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    drop.classList.add('is-over');
+  });
+  drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
+  drop.addEventListener('drop', (event) => {
+    event.preventDefault();
+    drop.classList.remove('is-over');
+    addFiles(event.dataTransfer?.files ?? null);
+  });
+</script>
