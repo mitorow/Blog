@@ -81,7 +81,7 @@ tool: mov-to-mp4
 
 | `tool:` の値 | ツール |
 | --- | --- |
-| `mov-to-mp4` | MOV → MP4 変換(`src/components/tools/MovToMp4.astro`) |
+| `mov-to-mp4` | MOV → MP4 変換(`src/components/tools/MovToMp4.astro`、変換処理は `mov-to-mp4.worker.ts`) |
 | `pdf-png` | PDF ⇔ PNG 変換(`src/components/tools/PdfPng.astro`) |
 
 ツールを増やすときは `src/components/tools/` にコンポーネントを作り、`src/pages/works/[...slug].astro` の `TOOLS` に名前を登録します。

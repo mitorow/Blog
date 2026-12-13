@@ -1,58 +1,97 @@
 ---
 /**
  * PDF ⇔ PNG 変換ツール。
- *   PDF を入れる → ページごとに PNG にする(pdf.js で描画)
- *   PNG を入れる → 1つの PDF にまとめる(pdf-lib で画像をそのまま埋め込むので劣化しない)
+ *   PDF → PNG: ページごとに PNG にする(pdf.js で描画)
+ *   PNG → PDF: 1つの PDF にまとめる(pdf-lib で画像をそのまま埋め込むので劣化しない)
  * 処理はすべてブラウザの中で行い、ファイルはどこにも送信しない。
  */
 ---
 
 <div class="tool" id="pdf-tool">
-  <label class="tool__drop">
-    <input
-      class="visually-hidden"
-      type="file"
-      accept=".pdf,.png,application/pdf,image/png"
-      multiple
-    />
-    <b>PDF か PNG をここにドロップ</b>
-    <small>PDF → ページごとのPNG / PNG(複数可) → 1つのPDF</small>
-  </label>
+  <ul class="tool__notes">
+    <li>ファイルはこの端末の中だけで処理され、どこにも送信されません。</li>
+    <li>PNG を PDF にするときは、画像を圧縮し直さずに入れるので画質は落ちません。</li>
+  </ul>
 
-  <div class="tool__options">
-    <label>
-      PNGにするときの解像度
-      <select id="pdf-dpi">
-        <option value="72">72 dpi(小さめ)</option>
-        <option value="150">150 dpi</option>
-        <option value="300" selected>300 dpi(印刷向き)</option>
-        <option value="600">600 dpi(とても大きい)</option>
-      </select>
-    </label>
-    <label>
-      PDFにするときの用紙
-      <select id="pdf-paper">
-        <option value="fit" selected>画像の大きさに合わせる</option>
-        <option value="a4">A4に収める</option>
-      </select>
-    </label>
+  <div class="tool__tabs" role="tablist" aria-label="変換の向き">
+    <button type="button" role="tab" id="pdf-tab-topng" aria-controls="pdf-panel-topng" aria-selected="true">
+      PDF → PNG
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="pdf-tab-topdf"
+      aria-controls="pdf-panel-topdf"
+      aria-selected="false"
+      tabindex="-1">
+      PNG → PDF
+    </button>
   </div>
 
-  <div class="tool__result" aria-live="polite"></div>
+  {/* ---------- PDF → PNG ---------- */}
+  <div class="tool__steps" role="tabpanel" id="pdf-panel-topng" aria-labelledby="pdf-tab-topng">
+    <section class="tool__step tool__step--pick">
+      <h2 class="tool__step-title">1.PDFを選択</h2>
+      <input class="visually-hidden" type="file" accept=".pdf,application/pdf" tabindex="-1" />
+      <button class="tool__btn" type="button" data-pick>PDFを選択</button>
+      <p class="tool__hint" data-picked>ここにドラッグ&ドロップでも入れられます</p>
+    </section>
 
-  <p class="tool__note">ファイルはこの端末の中だけで処理され、どこにも送信されません。</p>
+    <section class="tool__step">
+      <h2 class="tool__step-title">2.PNGに変換</h2>
+      <label class="tool__field">
+        解像度
+        <select data-option>
+          <option value="72">72 dpi(小さめ)</option>
+          <option value="150">150 dpi(画面で見る)</option>
+          <option value="300" selected>300 dpi(印刷向き)</option>
+          <option value="600">600 dpi(とても大きい)</option>
+        </select>
+      </label>
+      <p class="tool__hint" data-run-hint>まず、PDFを選択してください。</p>
+      <button class="tool__btn tool__btn--wide" type="button" data-run disabled>PNGに変換</button>
+    </section>
+
+    <section class="tool__step tool__step--result">
+      <h2 class="tool__step-title">3.保存</h2>
+      <div class="tool__placeholder">ここにPNGが表示されます</div>
+      <div class="tool__result" aria-live="polite"></div>
+    </section>
+  </div>
+
+  {/* ---------- PNG → PDF ---------- */}
+  <div class="tool__steps" role="tabpanel" id="pdf-panel-topdf" aria-labelledby="pdf-tab-topdf" hidden>
+    <section class="tool__step tool__step--pick">
+      <h2 class="tool__step-title">1.PNGを選択</h2>
+      <input class="visually-hidden" type="file" accept=".png,image/png" multiple tabindex="-1" />
+      <button class="tool__btn" type="button" data-pick>PNGを選択</button>
+      <p class="tool__hint" data-picked>複数まとめてもOK<br />ここにドラッグ&ドロップでも入れられます</p>
+    </section>
+
+    <section class="tool__step">
+      <h2 class="tool__step-title">2.PDFを作成</h2>
+      <label class="tool__field">
+        用紙
+        <select data-option>
+          <option value="fit" selected>画像の大きさに合わせる</option>
+          <option value="a4">A4に収める</option>
+        </select>
+      </label>
+      <p class="tool__hint" data-run-hint>まず、PNGを選択してください。</p>
+      <button class="tool__btn tool__btn--wide" type="button" data-run disabled>PDFを作成</button>
+    </section>
+
+    <section class="tool__step tool__step--result">
+      <h2 class="tool__step-title">3.保存</h2>
+      <div class="tool__placeholder">ここにPDFのページが表示されます</div>
+      <div class="tool__result" aria-live="polite"></div>
+    </section>
+  </div>
 </div>
 
 <script>
   import { zipSync } from 'fflate';
   import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-
-  const tool = document.getElementById('pdf-tool')!;
-  const drop = tool.querySelector<HTMLLabelElement>('.tool__drop')!;
-  const picker = drop.querySelector<HTMLInputElement>('input')!;
-  const dpiSelect = document.getElementById('pdf-dpi') as HTMLSelectElement;
-  const paperSelect = document.getElementById('pdf-paper') as HTMLSelectElement;
-  const result = tool.querySelector<HTMLElement>('.tool__result')!;
 
   /* ---------- 小物 ---------- */
 
@@ -145,68 +184,130 @@
     return new Blob([png.subarray(0, 33), chunk, png.subarray(33)], { type: 'image/png' });
   }
 
-  /* ---------- 結果の表示 ---------- */
+  /* ---------- 1つのタブ(1.選択 → 2.変換 → 3.保存)の画面 ---------- */
 
-  // 設定を変えると作り直す。古い処理が後から結果を書き込まないよう、実行ごとに番号を振る
-  let runId = 0;
-  let pdfFile: File | null = null;
-  let pngFiles: File[] = [];
+  type View = ReturnType<typeof startResult>;
 
-  // 保存用リンクの URL。作り直すときにまとめて手放す
-  let objectUrls: string[] = [];
-  function objectUrl(blob: Blob) {
-    const url = URL.createObjectURL(blob);
-    objectUrls.push(url);
-    return url;
+  function createPanel(
+    panel: HTMLElement,
+    options: {
+      accepts: (file: File) => boolean;
+      wrongTypeMessage: string;
+      describe: (files: File[]) => string;
+      run: (files: File[], option: string, view: View) => Promise<void>;
+    },
+  ) {
+    const picker = panel.querySelector<HTMLInputElement>('input[type=file]')!;
+    const pickButton = panel.querySelector<HTMLButtonElement>('[data-pick]')!;
+    const picked = panel.querySelector<HTMLElement>('[data-picked]')!;
+    const option = panel.querySelector<HTMLSelectElement>('[data-option]')!;
+    const runHint = panel.querySelector<HTMLElement>('[data-run-hint]')!;
+    const runButton = panel.querySelector<HTMLButtonElement>('[data-run]')!;
+    const placeholder = panel.querySelector<HTMLElement>('.tool__placeholder')!;
+    const result = panel.querySelector<HTMLElement>('.tool__result')!;
+
+    let files: File[] = [];
+    let running = false;
+    // 保存用リンクの URL。作り直すときにまとめて手放す
+    let objectUrls: string[] = [];
+
+    const refresh = () => {
+      pickButton.disabled = running;
+      runButton.disabled = running || files.length === 0;
+      runHint.hidden = files.length > 0;
+    };
+
+    function setFiles(list: File[]) {
+      if (running || list.length === 0) return;
+      picked.classList.remove('is-error');
+      const error = !list.every(options.accepts)
+        ? options.wrongTypeMessage
+        : !picker.multiple && list.length > 1
+          ? 'ファイルは1つずつ選んでください。'
+          : null;
+      if (error) {
+        files = [];
+        picked.textContent = error;
+        picked.classList.add('is-error');
+      } else {
+        // 名前順(数字は数として比べるので page2 → page10 の順になる)
+        files = list.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+        picked.textContent = options.describe(files);
+      }
+      refresh();
+    }
+
+    function objectUrl(blob: Blob) {
+      const url = URL.createObjectURL(blob);
+      objectUrls.push(url);
+      return url;
+    }
+
+    pickButton.addEventListener('click', () => picker.click());
+    picker.addEventListener('change', () => {
+      setFiles([...(picker.files ?? [])]);
+      picker.value = ''; // 同じファイルをもう一度選んでも反応するように
+    });
+
+    // 設定を変えたあとは、もう一度ボタンを押せば作り直す
+    runButton.addEventListener('click', async () => {
+      running = true;
+      refresh();
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+      objectUrls = [];
+      placeholder.hidden = true;
+      const view = startResult(result, objectUrl);
+      try {
+        await options.run(files, option.value, view);
+      } catch (error) {
+        // ライブラリの読み込み失敗など、想定外のエラーで止まったままにしない
+        console.error(error);
+        view.fail('変換に失敗しました。ページを再読み込みしてもう一度お試しください。');
+      }
+      running = false;
+      refresh();
+    });
+
+    return { setFiles };
   }
 
-  function clearResult() {
-    runId++;
-    objectUrls.forEach((url) => URL.revokeObjectURL(url));
-    objectUrls = [];
+  /** 3.保存 の中身を作る */
+  function startResult(result: HTMLElement, objectUrl: (blob: Blob) => string) {
     result.replaceChildren();
-  }
-
-  function startResult(title: string) {
-    clearResult();
-    const id = runId;
 
     const head = h('div', 'tool__status');
     const status = h('span');
-    head.append(h('b', '', title), status);
     const progress = h('div', 'tool__progress');
     const bar = h('span');
     progress.append(bar);
     const actions = h('div', 'tool__actions');
     const pages = h('div', 'tool__pages');
+    head.append(status);
     result.append(head, progress, actions, pages);
 
     return {
-      isStale: () => id !== runId,
-      status: (text: string) => (status.textContent = text),
-      progress: (ratio: number) => (bar.style.width = `${Math.round(ratio * 100)}%`),
+      objectUrl,
       actions,
       pages,
+      status: (text: string) => (status.textContent = text),
+      progress: (ratio: number | null) => {
+        progress.hidden = ratio === null;
+        bar.style.width = `${Math.round((ratio ?? 0) * 100)}%`;
+      },
       fail: (message: string) => {
+        progress.hidden = true;
         status.textContent = message;
         head.classList.add('is-error');
       },
     };
   }
 
-  function showMessage(message: string) {
-    clearResult();
-    pdfFile = null;
-    pngFiles = [];
-    result.append(h('p', 'tool__status is-error', message));
-  }
-
   /* ---------- PDF → PNG ---------- */
 
-  async function pdfToPng(file: File) {
-    const dpi = Number(dpiSelect.value);
-    const view = startResult(file.name);
+  async function pdfToPng([file]: File[], option: string, view: View) {
+    const dpi = Number(option);
     view.status('読み込み中…');
+    view.progress(0);
 
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -241,7 +342,6 @@
 
     try {
       for (let i = 1; i <= total; i++) {
-        if (view.isStale()) return;
         view.status(`${total}ページ中 ${i}ページ目を変換中…`);
         view.progress((i - 1) / total);
 
@@ -261,7 +361,7 @@
         images.push({ name, blob });
 
         const card = h('a', 'tool__page');
-        card.href = objectUrl(blob);
+        card.href = view.objectUrl(blob);
         card.download = name;
         card.title = `${name} を保存`;
         const img = h('img');
@@ -281,19 +381,18 @@
     } finally {
       loading.destroy();
     }
-    if (view.isStale()) return;
 
-    view.progress(1);
+    view.progress(null);
     const size = formatSize(images.reduce((sum, image) => sum + image.blob.size, 0));
-    view.status(`完了(${total}ページ・${dpi} dpi・合計 ${size})`);
+    view.status(`${total}ページ・${dpi} dpi・合計 ${size}`);
 
     if (total === 1) {
-      const save = h('a', 'button', 'PNGを保存');
+      const save = h('a', 'tool__btn tool__btn--wide', 'PNGを保存');
       save.href = (view.pages.firstElementChild as HTMLAnchorElement).href;
       save.download = images[0].name;
       view.actions.append(save);
     } else {
-      const zip = h('button', 'button', 'まとめて保存(ZIP)');
+      const zip = h('button', 'tool__btn tool__btn--wide', 'まとめて保存(ZIP)');
       zip.type = 'button';
       zip.addEventListener('click', async () => {
         const entries = await Promise.all(
@@ -312,16 +411,14 @@
   // A4 の大きさ(pt)
   const A4 = { short: 595.28, long: 841.89 };
 
-  async function pngToPdf(files: File[]) {
-    const paper = paperSelect.value;
-    const view = startResult(files.length === 1 ? files[0].name : `PNG ${files.length}枚`);
+  async function pngToPdf(files: File[], paper: string, view: View) {
     view.status('読み込み中…');
+    view.progress(0);
 
     const { PDFDocument } = await import('pdf-lib');
     const doc = await PDFDocument.create();
 
     for (const [i, file] of files.entries()) {
-      if (view.isStale()) return;
       view.status(`${files.length}枚中 ${i + 1}枚目を追加中…`);
       view.progress(i / files.length);
 
@@ -364,69 +461,71 @@
       view.pages.append(card);
     }
 
-    const data = await doc.save();
-    if (view.isStale()) return;
+    const blob = new Blob([await doc.save()], { type: 'application/pdf' });
+    view.progress(null);
+    view.status(`${files.length}ページ・${formatSize(blob.size)}`);
 
-    const blob = new Blob([data], { type: 'application/pdf' });
-    view.progress(1);
-    view.status(`完了(${files.length}ページ・${formatSize(blob.size)})`);
-
-    const save = h('a', 'button', 'PDFを保存');
-    save.href = objectUrl(blob);
+    const save = h('a', 'tool__btn tool__btn--wide', 'PDFを保存');
+    save.href = view.objectUrl(blob);
     save.download = `${baseName(files[0].name)}.pdf`;
     view.actions.append(save);
-    if (files.length > 1) {
-      view.actions.append(h('small', '', 'ページはファイル名の順に並べています。'));
+  }
+
+  /* ---------- タブと、ファイルの受け取り ---------- */
+
+  const tool = document.getElementById('pdf-tool')!;
+
+  const panels = {
+    topng: createPanel(document.getElementById('pdf-panel-topng')!, {
+      accepts: isPdf,
+      wrongTypeMessage: 'PDFファイルを選んでください。',
+      describe: ([file]) => `${file.name}(${formatSize(file.size)})`,
+      run: pdfToPng,
+    }),
+    topdf: createPanel(document.getElementById('pdf-panel-topdf')!, {
+      accepts: isPng,
+      wrongTypeMessage: 'PNGファイルを選んでください。',
+      describe: (files) =>
+        files.length === 1
+          ? `${files[0].name}(${formatSize(files[0].size)})`
+          : `${files.length}枚: ${files.map((f) => f.name).join('、')}`,
+      run: pngToPdf,
+    }),
+  };
+
+  const tabs = [...tool.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+
+  function selectTab(mode: keyof typeof panels) {
+    for (const tab of tabs) {
+      const selected = tab.id === `pdf-tab-${mode}`;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')!)!.hidden = !selected;
     }
   }
 
-  /* ---------- 入口 ---------- */
-
-  function run() {
-    const task = pdfFile ? pdfToPng(pdfFile) : pngFiles.length > 0 ? pngToPdf(pngFiles) : null;
-    // ライブラリの読み込み失敗など、想定外のエラーで止まったままにしない
-    task?.catch((error) => {
-      console.error(error);
-      showMessage('変換に失敗しました。ページを再読み込みしてもう一度お試しください。');
-    });
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => selectTab(tab.id.replace('pdf-tab-', '') as keyof typeof panels));
   }
 
-  function addFiles(list: FileList | null) {
-    const files = [...(list ?? [])];
-    const pdfs = files.filter(isPdf);
-    const pngs = files.filter(isPng);
+  // ツールのどこに落としても受け付ける。種類を見て、合うタブに切り替える
+  tool.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    tool.classList.add('is-over');
+  });
+  tool.addEventListener('dragleave', (event) => {
+    if (!tool.contains(event.relatedTarget as Node)) tool.classList.remove('is-over');
+  });
+  tool.addEventListener('drop', (event) => {
+    event.preventDefault();
+    tool.classList.remove('is-over');
+    const files = [...(event.dataTransfer?.files ?? [])];
     if (files.length === 0) return;
 
-    if (pdfs.length + pngs.length < files.length) {
-      showMessage('PDF か PNG のファイルを選んでください。');
-    } else if (pdfs.length > 0 && pngs.length > 0) {
-      showMessage('PDF と PNG は別々に入れてください。');
-    } else if (pdfs.length > 1) {
-      showMessage('PDF は1つずつ入れてください。');
-    } else {
-      pdfFile = pdfs[0] ?? null;
-      // 名前順(数字は数として比べるので page2 → page10 の順になる)
-      pngFiles = pngs.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
-      run();
-    }
-  }
-
-  dpiSelect.addEventListener('change', () => pdfFile && run());
-  paperSelect.addEventListener('change', () => pngFiles.length > 0 && run());
-
-  picker.addEventListener('change', () => {
-    addFiles(picker.files);
-    picker.value = '';
-  });
-
-  drop.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    drop.classList.add('is-over');
-  });
-  drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
-  drop.addEventListener('drop', (event) => {
-    event.preventDefault();
-    drop.classList.remove('is-over');
-    addFiles(event.dataTransfer?.files ?? null);
+    const mode = files.every(isPng) ? 'topdf' : files.every(isPdf) ? 'topng' : null;
+    if (mode) selectTab(mode);
+    // 種類が混ざっているときは、今のタブにエラーとして出す
+    const current = tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')!;
+    panels[mode ?? (current.id.replace('pdf-tab-', '') as keyof typeof panels)].setFiles(files);
   });
 </script>

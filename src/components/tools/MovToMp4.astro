@@ -3,32 +3,63 @@
  * MOV → MP4 変換ツール。
  * 映像・音声は再エンコードせず、入れ物(コンテナ)だけを MP4 に詰め替えるので画質は一切変わらない。
  * 処理はすべてブラウザの中で行い、ファイルはどこにも送信しない。
+ * 変換そのものは mov-to-mp4.worker.ts で行う。
  */
 ---
 
 <div class="tool" id="mov-tool">
-  <label class="tool__drop">
-    <input class="visually-hidden" type="file" accept=".mov,video/quicktime" multiple />
-    <b>MOVファイルをここにドロップ</b>
-    <small>またはクリックして選ぶ(複数まとめてもOK)</small>
-  </label>
+  <ul class="tool__notes">
+    <li>動画はこの端末の中だけで処理され、どこにも送信されません。</li>
+    <li>再エンコードしないので、画質・音質は元のままです。</li>
+  </ul>
 
-  <ul class="tool__list" aria-live="polite"></ul>
+  <div class="tool__steps">
+    <section class="tool__step tool__step--pick">
+      <h2 class="tool__step-title">1.動画を選択</h2>
+      <input class="visually-hidden" type="file" accept=".mov,video/quicktime" multiple tabindex="-1" />
+      <button class="tool__btn" type="button" data-pick>動画を選択</button>
+      <p class="tool__hint">MOVファイル(複数まとめてもOK)<br />ここにドラッグ&ドロップでも入れられます</p>
+    </section>
 
-  <p class="tool__note">ファイルはこの端末の中だけで処理され、どこにも送信されません。</p>
+    <section class="tool__step">
+      <h2 class="tool__step-title">2.MP4に変換</h2>
+      <ul class="tool__files"></ul>
+      <p class="tool__hint" data-convert-hint>まず、動画を選択してください。</p>
+      <button class="tool__btn tool__btn--wide" type="button" data-convert disabled>MP4に変換</button>
+    </section>
+
+    <section class="tool__step tool__step--result">
+      <h2 class="tool__step-title">3.保存</h2>
+      <div class="tool__placeholder">ここに変換した動画が表示されます</div>
+      <div class="tool__outputs"></div>
+    </section>
+  </div>
 </div>
 
-<template id="mov-row">
-  <li class="tool__row">
-    <b class="tool__row-name"></b>
-    <span class="tool__row-status"></span>
+<template id="mov-file">
+  <li class="tool__file">
+    <b class="tool__file-name"></b>
+    <span class="tool__file-status"></span>
     <div class="tool__progress"><span></span></div>
-    <p class="tool__row-info"></p>
-    <a class="button tool__save" hidden>MP4を保存</a>
+    <p class="tool__file-info"></p>
   </li>
 </template>
 
+<template id="mov-output">
+  <div class="tool__output">
+    <video controls playsinline preload="metadata"></video>
+    <p class="tool__output-name"></p>
+    <div class="tool__output-actions">
+      <a class="tool__btn" data-save>MP4を保存</a>
+      <button class="tool__btn tool__btn--ghost" type="button" data-share hidden>共有</button>
+    </div>
+  </div>
+</template>
+
 <script>
+  import MovWorker from './mov-to-mp4.worker.ts?worker';
+  import type { WorkerMessage } from './mov-to-mp4.worker.ts';
+
   const CODEC_LABELS: Record<string, string> = {
     avc: 'H.264',
     hevc: 'HEVC(H.265)',
@@ -46,6 +77,15 @@
   const codecLabel = (codec: string | null) =>
     codec?.startsWith('pcm') ? 'PCM(非圧縮)' : (CODEC_LABELS[codec ?? ''] ?? codec ?? '不明');
 
+  const ERROR_MESSAGES = {
+    'not-copyable': 'この動画は、画質を保ったままMP4に入れられない形式でした。',
+    'no-space':
+      '保存用の空き容量が足りず、変換できませんでした。プライベートブラウズでは使える容量が少ないので、通常の画面で試してください。',
+    'write-failed': '変換した動画を端末に書き出せませんでした。もう一度試してみてください。',
+    'no-memory': 'メモリが足りず、変換できませんでした。このブラウザでは大きな動画を変換できないことがあります。',
+    unreadable: '読み込めませんでした。MOVファイルが壊れているか、対応していない形式の可能性があります。',
+  };
+
   const formatSize = (bytes: number) =>
     bytes >= 1024 ** 3
       ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
@@ -57,146 +97,228 @@
   };
 
   const tool = document.getElementById('mov-tool')!;
-  const drop = tool.querySelector<HTMLLabelElement>('.tool__drop')!;
-  const picker = drop.querySelector<HTMLInputElement>('input')!;
-  const list = tool.querySelector<HTMLUListElement>('.tool__list')!;
-  const rowTemplate = document.getElementById('mov-row') as HTMLTemplateElement;
+  const picker = tool.querySelector<HTMLInputElement>('input[type=file]')!;
+  const pickButton = tool.querySelector<HTMLButtonElement>('[data-pick]')!;
+  const fileList = tool.querySelector<HTMLUListElement>('.tool__files')!;
+  const convertHint = tool.querySelector<HTMLElement>('[data-convert-hint]')!;
+  const convertButton = tool.querySelector<HTMLButtonElement>('[data-convert]')!;
+  const placeholder = tool.querySelector<HTMLElement>('.tool__placeholder')!;
+  const outputs = tool.querySelector<HTMLElement>('.tool__outputs')!;
+  const fileTemplate = document.getElementById('mov-file') as HTMLTemplateElement;
+  const outputTemplate = document.getElementById('mov-output') as HTMLTemplateElement;
 
-  /** 1ファイル分の行。表示の更新だけを受け持つ */
+  // 前に開いたときの変換結果が端末に残っていれば消しておく
+  (async () => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('mov-to-mp4', { recursive: true });
+  })().catch(() => {});
+
+  /* ---------- 2. 選んだファイルの一覧 ---------- */
+
+  type Item = {
+    id: number;
+    file: File;
+    state: 'probing' | 'ready' | 'converting' | 'done' | 'error';
+    row: ReturnType<typeof createRow>;
+  };
+
   function createRow(file: File) {
-    const row = rowTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
-    const status = row.querySelector('.tool__row-status')!;
+    const row = fileTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
+    const status = row.querySelector('.tool__file-status')!;
     const bar = row.querySelector<HTMLElement>('.tool__progress span')!;
-    const info = row.querySelector('.tool__row-info')!;
-    const save = row.querySelector<HTMLAnchorElement>('.tool__save')!;
-
-    row.querySelector('.tool__row-name')!.textContent = file.name;
-    status.textContent = '待機中';
-    list.append(row);
+    const info = row.querySelector('.tool__file-info')!;
+    row.querySelector('.tool__file-name')!.textContent = file.name;
+    fileList.append(row);
 
     return {
-      status: (text: string) => (status.textContent = text),
-      progress: (ratio: number) => (bar.style.width = `${Math.round(ratio * 100)}%`),
+      status: (text: string, kind?: 'done' | 'error') => {
+        status.textContent = text;
+        row.classList.toggle('is-done', kind === 'done');
+        row.classList.toggle('is-error', kind === 'error');
+      },
+      progress: (ratio: number | null) => {
+        row.classList.toggle('is-working', ratio !== null);
+        bar.style.width = `${Math.round((ratio ?? 0) * 100)}%`;
+      },
       info: (text: string) => (info.textContent = text),
-      done: (blob: Blob, name: string) => {
-        save.href = URL.createObjectURL(blob);
-        save.download = name;
-        save.textContent = `MP4を保存(${formatSize(blob.size)})`;
-        save.hidden = false;
-        row.classList.add('is-done');
-      },
-      fail: (message: string) => {
-        info.textContent = message;
-        row.classList.add('is-error');
-      },
     };
   }
 
-  type Row = ReturnType<typeof createRow>;
+  let items: Item[] = [];
+  let nextId = 1;
+  let converting = false;
 
-  async function convert(file: File, row: Row) {
-    row.status('読み込み中…');
-    let input;
-
-    try {
-      // 変換ライブラリは大きいので、ファイルが来てから読み込む
-      const { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } =
-        await import('mediabunny');
-      input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
-      const output = new Output({
-        // 先頭に目次(moov)の場所を空けておき、最後に埋める。
-        // Web で再生しやすい形(ファストスタート)にしつつ、メモリは出力1つ分で済む
-        format: new Mp4OutputFormat({ fastStart: 'reserve' }),
-        target: new BufferTarget(),
-      });
-
-      // copy.mode: 'forced' … 中身をそのままコピーできないトラックは、再エンコードせずに除外する
-      const conversion = await Conversion.init({
-        input,
-        output,
-        copy: { mode: 'forced' },
-        showWarnings: false,
-      });
-
-      const video = conversion.utilizedTracks.find((t) => t.isVideoTrack());
-      if (!conversion.isValid || !video?.isVideoTrack()) {
-        row.status('変換できません');
-        row.fail('この動画は、画質を保ったままMP4に入れられない形式でした。');
-        return;
-      }
-
-      // 何が入っているかを表示する(縦横は回転を反映した見た目のサイズ)
-      const audios = conversion.utilizedTracks.filter((t) => t.isAudioTrack());
-      const audioCodecs = await Promise.all(audios.map((t) => t.getCodec()));
-      const details = [
-        codecLabel(await video.getCodec()),
-        `${await video.getDisplayWidth()}×${await video.getDisplayHeight()}`,
-        formatTime(await input.computeDuration()),
-        audios.length > 0 ? `音声 ${[...new Set(audioCodecs.map(codecLabel))].join('・')}` : '音声なし',
-      ];
-
-      const droppedAudio = conversion.discardedTracks.filter((d) => d.track.isAudioTrack()).length;
-      if (droppedAudio > 0) {
-        details.push(
-          audios.length > 0
-            ? `MP4に入れられない音声トラックを${droppedAudio}本除いています(空間オーディオなど)`
-            : '音声はMP4に入れられない形式のため、映像だけになります',
-        );
-      }
-      row.info(details.join(' / '));
-
-      row.status('変換中…');
-      conversion.onProgress = (ratio) => {
-        row.progress(ratio);
-        row.status(`変換中… ${Math.floor(ratio * 100)}%`);
-      };
-      await conversion.execute();
-
-      row.progress(1);
-      row.status('完了');
-      const blob = new Blob([output.target.buffer!], { type: 'video/mp4' });
-      row.done(blob, `${file.name.replace(/\.(mov|qt)$/i, '')}.mp4`);
-    } catch (error) {
-      console.error(error);
-      row.status('失敗');
-      row.fail(
-        error instanceof RangeError
-          ? 'メモリが足りず変換できませんでした(4GBを超える動画は変換できません)。'
-          : '読み込めませんでした。MOVファイルが壊れているか、対応していない形式の可能性があります。',
-      );
-    } finally {
-      input?.dispose();
-    }
+  function refresh() {
+    const ready = items.filter((item) => item.state === 'ready').length;
+    const probing = items.some((item) => item.state === 'probing');
+    // 全部の確認が終わるまでは変換を始めない
+    convertButton.disabled = converting || probing || ready === 0;
+    convertButton.textContent = ready > 1 ? `${ready}本をMP4に変換` : 'MP4に変換';
+    convertHint.hidden = items.length > 0;
+    pickButton.disabled = converting;
   }
 
-  // 重いので1本ずつ順番に処理する
-  let queue = Promise.resolve();
+  /* ---------- 3. 変換結果 ---------- */
+
+  function showOutput(item: Item, blob: Blob) {
+    const name = `${item.file.name.replace(/\.(mov|qt)$/i, '')}.mp4`;
+    // 端末上のファイルを指したまま、名前と種類だけを付け直す(中身はコピーしない)
+    const file = new File([blob], name, { type: 'video/mp4' });
+    const url = URL.createObjectURL(file);
+
+    const card = outputTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    const video = card.querySelector('video')!;
+    // #t=0.001 を付けると、iPhone の Safari でも最初のコマがプレビューに出る
+    video.src = `${url}#t=0.001`;
+    // HEVC などをこのブラウザで再生できなくても、保存したファイル自体は問題ない
+    video.addEventListener('error', () => {
+      video.replaceWith(
+        Object.assign(document.createElement('p'), {
+          className: 'tool__placeholder',
+          textContent: 'このブラウザではプレビューできない形式です(保存したファイルは問題ありません)',
+        }),
+      );
+    });
+    card.querySelector('.tool__output-name')!.textContent = `${name}(${formatSize(file.size)})`;
+
+    const save = card.querySelector<HTMLAnchorElement>('[data-save]')!;
+    save.href = url;
+    save.download = name;
+
+    // スマホでは「共有」から写真アプリなどに保存できる
+    const share = card.querySelector<HTMLButtonElement>('[data-share]')!;
+    if (navigator.canShare?.({ files: [file] })) {
+      share.hidden = false;
+      share.addEventListener('click', () => navigator.share({ files: [file] }).catch(() => {}));
+    }
+
+    placeholder.hidden = true;
+    outputs.prepend(card);
+  }
+
+  /* ---------- 変換はワーカーに任せる ---------- */
+
+  let worker: Worker | null = null;
+  let finishConversion: (() => void) | null = null;
+
+  function getWorker() {
+    if (worker) return worker;
+    // 変換ライブラリは大きいので、ファイルが来てから読み込む
+    worker = new MovWorker();
+    worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+      const item = items.find((i) => i.id === data.id);
+      if (!item) return;
+
+      if (data.type === 'info') {
+        const details = [
+          codecLabel(data.videoCodec),
+          `${data.width}×${data.height}`,
+          formatTime(data.duration),
+          data.audioCodecs.length > 0
+            ? `音声 ${[...new Set(data.audioCodecs.map(codecLabel))].join('・')}`
+            : '音声なし',
+        ];
+        if (data.droppedAudio > 0) {
+          details.push(
+            data.audioCodecs.length > 0
+              ? `MP4に入れられない音声トラックを${data.droppedAudio}本除きます(空間オーディオなど)`
+              : '音声はMP4に入れられない形式のため、映像だけになります',
+          );
+        }
+        item.row.info(details.join(' / '));
+        item.row.status(formatSize(item.file.size));
+        item.state = 'ready';
+      } else if (data.type === 'progress') {
+        item.row.progress(data.ratio);
+        item.row.status(`変換中… ${Math.floor(data.ratio * 100)}%`);
+      } else if (data.type === 'done') {
+        item.row.progress(null);
+        item.row.status('完了', 'done');
+        item.state = 'done';
+        showOutput(item, data.file);
+        finishConversion?.();
+      } else {
+        item.row.progress(null);
+        item.row.status('変換できません', 'error');
+        item.row.info(ERROR_MESSAGES[data.reason]);
+        const wasConverting = item.state === 'converting';
+        item.state = 'error';
+        if (wasConverting) finishConversion?.();
+      }
+      refresh();
+    };
+    // ワーカー自体が読み込めなかったときなどに、「確認中…」のまま止まらないようにする
+    worker.onerror = () => {
+      for (const item of items.filter((i) => i.state === 'probing' || i.state === 'converting')) {
+        item.state = 'error';
+        item.row.progress(null);
+        item.row.status('変換できません', 'error');
+        item.row.info('問題が起きました。ページを再読み込みしてもう一度お試しください。');
+      }
+      worker = null;
+      finishConversion?.();
+      refresh();
+    };
+    return worker;
+  }
+
+  async function convertAll() {
+    converting = true;
+    refresh();
+    for (const item of items.filter((i) => i.state === 'ready')) {
+      item.state = 'converting';
+      item.row.status('変換中…');
+      item.row.progress(0);
+      await new Promise<void>((resolve) => {
+        finishConversion = resolve;
+        getWorker().postMessage({ type: 'convert', id: item.id, file: item.file });
+      });
+    }
+    finishConversion = null;
+    converting = false;
+    refresh();
+  }
 
   function addFiles(files: FileList | null) {
-    for (const file of files ?? []) {
-      const row = createRow(file);
+    if (converting || !files || files.length === 0) return;
+
+    // 選び直したら、2の一覧は入れ替える(変換済みのものは3に残る)
+    fileList.replaceChildren();
+    items = [...files].map((file) => {
+      const item: Item = { id: nextId++, file, state: 'probing', row: createRow(file) };
       if (!/\.(mov|qt)$/i.test(file.name) && file.type !== 'video/quicktime') {
-        row.status('対象外');
-        row.fail('MOVファイルではないので変換しません。');
-        continue;
+        item.state = 'error';
+        item.row.status('対象外', 'error');
+        item.row.info('MOVファイルではないので変換しません。');
+      } else {
+        item.row.status('確認中…');
+        getWorker().postMessage({ type: 'probe', id: item.id, file });
       }
-      queue = queue.then(() => convert(file, row));
-    }
+      return item;
+    });
+    refresh();
   }
 
+  /* ---------- 操作 ---------- */
+
+  pickButton.addEventListener('click', () => picker.click());
   picker.addEventListener('change', () => {
     addFiles(picker.files);
     picker.value = ''; // 同じファイルをもう一度選んでも反応するように
   });
+  convertButton.addEventListener('click', convertAll);
 
-  drop.addEventListener('dragover', (event) => {
+  // ツールのどこに落としても受け付ける
+  tool.addEventListener('dragover', (event) => {
     event.preventDefault();
-    drop.classList.add('is-over');
+    tool.classList.add('is-over');
   });
-  drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
-  drop.addEventListener('drop', (event) => {
+  tool.addEventListener('dragleave', (event) => {
+    if (!tool.contains(event.relatedTarget as Node)) tool.classList.remove('is-over');
+  });
+  tool.addEventListener('drop', (event) => {
     event.preventDefault();
-    drop.classList.remove('is-over');
+    tool.classList.remove('is-over');
     addFiles(event.dataTransfer?.files ?? null);
   });
 </script>
