@@ -21,6 +21,8 @@ const itemSchema = z.object({
     .array(z.object({ label: z.string(), url: z.string() }))
     .default([]),
   images: z.array(z.string()).default([]),
+  // 紹介ページに埋め込むツールの名前(src/pages/works/[...slug].astro の TOOLS を参照)
+  tool: z.string().optional(),
 });
 
 const itemCollection = (dir: string) =>

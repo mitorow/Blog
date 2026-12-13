@@ -2,6 +2,14 @@
 import { getCollection, render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import ItemDetail from '../../components/ItemDetail.astro';
+import MovToMp4 from '../../components/tools/MovToMp4.astro';
+import PdfPng from '../../components/tools/PdfPng.astro';
+
+/** frontmatter の tool: に書く名前と、埋め込むツールの対応 */
+const TOOLS = {
+  'mov-to-mp4': MovToMp4,
+  'pdf-png': PdfPng,
+};
 
 export async function getStaticPaths() {
   const items = await getCollection('works');
@@ -13,6 +21,12 @@ export async function getStaticPaths() {
 
 const { item } = Astro.props;
 const { Content } = await render(item);
+
+const toolName = item.data.tool;
+const Tool = toolName ? TOOLS[toolName as keyof typeof TOOLS] : undefined;
+if (toolName && !Tool) {
+  throw new Error(`${item.id}.md の tool: "${toolName}" に対応するツールがありません`);
+}
 ---
 
 <BaseLayout title={item.data.title}>
@@ -24,6 +38,7 @@ const { Content } = await render(item);
     images={item.data.images}
     backHref="/works/"
     backLabel="Service">
+    {Tool && <Tool slot="tool" />}
     <Content />
   </ItemDetail>
 </BaseLayout>
